@@ -65,6 +65,20 @@ export const DEPARTED_MS = 9 * 1000; // the bay is empty while the bus drives of
 export const PAD_TICK_MS = 250;
 export const FRIENDS_MAX = 500; // friend ids a host may send for a Friends Only team
 
+// --- Team rides (rides.ts; client crew.js) ----------------------------------------------------
+export const RIDE_SEATS = 64; // seat indices (client ridebus.js SEATS: 37)
+export const RIDE_REJOIN_MS = 60 * 1000; // a member reloading for another road length is waited for
+// Relayed positions: route coordinates (the road is ~100 km), speeds in m/s, headings in rad.
+export const RIDE_BOUNDS = { xz: 200_000, y: 2000, yaw: 1000, speed: 100 };
+// The team's shared world (depot parts, reports, roadblocks, camps): facts kept per ride.
+export const FACT_KEY = /^[A-Za-z0-9:_.-]{1,48}$/;
+export const FACT_VALUE_MAX = 64; // characters of a string value
+export const FACTS_MAX = 2000;
+// Keys that are given back when their holder leaves (a part carried in the depot).
+export const FACT_HELD_PREFIX = "carry:";
+// What a teammate may ask the bus's owner to do to the shared bus.
+export const BUS_OPS = ["fuelAdd", "fuelSet", "fuelUnlimited", "fix", "cage"] as const;
+
 // A Boxity emote id relayed for the others to play ("" = stopped).
 export const EMOTE_PATTERN = /^[A-Za-z0-9_-]{0,64}$/;
 

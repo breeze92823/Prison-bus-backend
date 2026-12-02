@@ -33,6 +33,8 @@ import { PadState, type PlayerState, type WorldState } from "./rooms/schema/Worl
 export interface PadHost {
   state: WorldState;
   clientOf(sessionId: string): Client | undefined;
+  // A bus left with this team (rides.ts shares its ride).
+  departed?(team: string, members: string[]): void;
 }
 
 function send(client: Client | undefined, type: string, payload: unknown) {
@@ -187,5 +189,6 @@ export class Pads {
       send(this.host.clientOf(sid), "depart", msg);
     }
     this.reset(i, "departed", now);
+    this.host.departed?.(id, team);
   }
 }

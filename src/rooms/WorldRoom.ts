@@ -8,6 +8,7 @@ import { sanitizeProgress } from "../sanitize.js";
 import { applyAvatar, applyPose, applyStatus } from "../presence.js";
 import { ranksOf, topBoards } from "../leaderboard.js";
 import { Pads } from "../pads.js";
+import { Rides } from "../rides.js";
 
 function sanitizeName(raw: unknown): string {
   return typeof raw === "string" ? raw.slice(0, NAME_MAX) : "";
@@ -51,8 +52,11 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // before the load answered would overwrite the stored progress with a fresh player's defaults.
   private loaded = new Set<string>();
 
+  private clientOf = (sid: string) => this.clients.find((c) => c.sessionId === sid);
+  // Teams away on a shared ride (rides.ts).
+  rides = new Rides({ state: this.state, clientOf: this.clientOf });
   // The lobby's bus pads and their teams (pads.ts).
-  pads = new Pads({ state: this.state, clientOf: (sid) => this.clients.find((c) => c.sessionId === sid) });
+  pads = new Pads({ state: this.state, clientOf: this.clientOf, departed: (team, members) => this.rides.start(team, members) });
 
   messages = {
     // Debounced push of the client's whole progress. Upserts, so a first save creates the document.
@@ -92,13 +96,24 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       const wasOnRoad = p.onRoad;
       applyStatus(p, msg);
       if (p.onRoad) this.pads.leave(client.sessionId); // gone on a ride: out of any pad's team
-      else if (wasOnRoad) p.team = ""; // back in the lobby: the ride's team is over
+      else if (wasOnRoad) {
+        this.rides.leave(client.sessionId); // back in the lobby: out of the ride
+        p.team = "";
+      }
     },
     // Team pads (pads.ts).
     enterPad: (client: Client, msg: unknown) => this.pads.enter(client, msg),
     leavePad: (client: Client) => this.pads.leave(client.sessionId),
     createLobby: (client: Client, msg: unknown) => this.pads.create(client, msg),
     cancelLobby: (client: Client) => this.pads.cancel(client),
+    // A team's shared ride (rides.ts).
+    wheel: (client: Client, msg: unknown) => this.rides.wheel(client, msg),
+    crew: (client: Client, msg: unknown) => this.rides.crew(client, msg),
+    bus: (client: Client, msg: unknown) => this.rides.bus(client, msg),
+    busOp: (client: Client, msg: unknown) => this.rides.busOp(client, msg),
+    world: (client: Client, msg: unknown) => this.rides.world(client, msg),
+    ridePark: (client: Client) => this.rides.park(client),
+    rideRejoin: (client: Client, msg: unknown) => this.rides.rejoin(client, msg),
     setAvatar: (client: Client, msg: unknown) => {
       const p = this.state.players.get(client.sessionId);
       if (p) applyAvatar(p, msg);
@@ -146,7 +161,10 @@ export class WorldRoom extends Room<{ state: WorldState }> {
       for (const c of this.clients) void this.sendLeaderboard(c);
     }, LEADERBOARD_EVERY_MS);
     this.pads.tick();
-    this.clock.setInterval(() => this.pads.tick(), PAD_TICK_MS);
+    this.clock.setInterval(() => {
+      this.pads.tick();
+      this.rides.tick();
+    }, PAD_TICK_MS);
   }
 
   // `leaderboard` { boards: { wins|escapes: [{ name, value }] }, ranks: { stat: n | null } }.
@@ -179,8 +197,10 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     // Nobody waits on a pad for a player who dropped: their place in the team frees up at once.
     this.pads.leave(client.sessionId);
     if (code !== CloseCode.CONSENTED && code !== CLOSE_REPLACED) {
+      this.rides.away(client.sessionId); // a teammate takes the bus over meanwhile
       try {
         await this.allowReconnection(client, RECONNECT_SECONDS);
+        this.rides.back(client.sessionId);
         return;
       } catch {
         // Never came back.
@@ -205,6 +225,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // Drops a session's per-connection bookkeeping.
   private forgetSession(sessionId: string) {
     this.pads.leave(sessionId);
+    this.rides.leave(sessionId);
     this.release(sessionId);
     this.state.players.delete(sessionId);
     this.claims.delete(sessionId);
