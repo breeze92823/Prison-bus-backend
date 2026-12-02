@@ -51,6 +51,20 @@ export const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 // (`dev-...`) are believed without a token. Everyone else without a verified token is a guest.
 export const DEV_ID_PREFIX = "dev-";
 
+// --- Team pads (pads.ts; client lobby/pads.js + team.js + LOBBY_SETUP in config.js) -----------
+// The lobby's bus pads, run here so everyone in the room sees the same teams. The first player on
+// an open pad hosts (the Create Lobby panel), the others join with the JOIN card until it leaves.
+export const PAD_COUNT = 5; // client lobby/pads.js PAD_X
+export const TEAM_MAX = 8; // client LOBBY_SETUP.players.max
+export const RIDE_MODES = ["normal", "hardcore", "quick"] as const; // client LOBBY_SETUP.modes
+export type RideMode = (typeof RIDE_MODES)[number];
+export const SETUP_MS = 60 * 1000; // the host's Create Lobby panel gives up after this
+export const COUNTDOWN_MS = 15 * 1000; // OKAY -> the bus leaves (client LOBBY_SETUP.countdown)
+export const FULL_COUNTDOWN_MS = 3 * 1000; // a team that fills up leaves at most this soon
+export const DEPARTED_MS = 9 * 1000; // the bay is empty while the bus drives off and a new one comes
+export const PAD_TICK_MS = 250;
+export const FRIENDS_MAX = 500; // friend ids a host may send for a Friends Only team
+
 // A Boxity emote id relayed for the others to play ("" = stopped).
 export const EMOTE_PATTERN = /^[A-Za-z0-9_-]{0,64}$/;
 

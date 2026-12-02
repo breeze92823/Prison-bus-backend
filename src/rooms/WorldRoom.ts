@@ -1,12 +1,13 @@
 import { Room, Client, CloseCode } from "colyseus";
 import { WorldState, PlayerState } from "./schema/WorldState.js";
-import { CLOSE_REPLACED, DEV_ID_PREFIX, EMOTE_PATTERN, LEADERBOARD_EVERY_MS, NAME_MAX, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
+import { CLOSE_REPLACED, DEV_ID_PREFIX, EMOTE_PATTERN, LEADERBOARD_EVERY_MS, NAME_MAX, PAD_TICK_MS, RECONNECT_SECONDS, ROOM_MAX_CLIENTS } from "../constants.js";
 import { verifyAdReward, verifyToken } from "../boxity.js";
 import { trackPlayer, trackSave, untrackPlayer } from "../reporting.js";
 import { getPlayers, type PlayerDoc } from "../db.js";
 import { sanitizeProgress } from "../sanitize.js";
 import { applyAvatar, applyPose, applyStatus } from "../presence.js";
 import { ranksOf, topBoards } from "../leaderboard.js";
+import { Pads } from "../pads.js";
 
 function sanitizeName(raw: unknown): string {
   return typeof raw === "string" ? raw.slice(0, NAME_MAX) : "";
@@ -30,7 +31,8 @@ const devIdsAllowed = () => process.env.NODE_ENV !== "production" && !process.en
 /**
  * Room every client joins via `client.joinOrCreate("world", { token, username })`. Verifies the
  * Boxity game token (boxity.ts), loads and saves that account's progress (MongoDB, see db.ts) and
- * relays the roster the others draw in the lobby. The game is client-authoritative: no gameplay
+ * relays the roster the others draw in the lobby, and runs the lobby's bus pads (pads.ts: who hosts,
+ * who joined which team, when it leaves). The game is client-authoritative: no gameplay
  * rules live here, saves are only bounded (sanitize.ts). Full rooms spill into a fresh one
  * automatically (maxClients).
  */
@@ -48,6 +50,9 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // sessionIds whose current identity's save has been read: only these may write. A save sent
   // before the load answered would overwrite the stored progress with a fresh player's defaults.
   private loaded = new Set<string>();
+
+  // The lobby's bus pads and their teams (pads.ts).
+  pads = new Pads({ state: this.state, clientOf: (sid) => this.clients.find((c) => c.sessionId === sid) });
 
   messages = {
     // Debounced push of the client's whole progress. Upserts, so a first save creates the document.
@@ -83,8 +88,17 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     },
     status: (client: Client, msg: unknown) => {
       const p = this.state.players.get(client.sessionId);
-      if (p) applyStatus(p, msg);
+      if (!p) return;
+      const wasOnRoad = p.onRoad;
+      applyStatus(p, msg);
+      if (p.onRoad) this.pads.leave(client.sessionId); // gone on a ride: out of any pad's team
+      else if (wasOnRoad) p.team = ""; // back in the lobby: the ride's team is over
     },
+    // Team pads (pads.ts).
+    enterPad: (client: Client, msg: unknown) => this.pads.enter(client, msg),
+    leavePad: (client: Client) => this.pads.leave(client.sessionId),
+    createLobby: (client: Client, msg: unknown) => this.pads.create(client, msg),
+    cancelLobby: (client: Client) => this.pads.cancel(client),
     setAvatar: (client: Client, msg: unknown) => {
       const p = this.state.players.get(client.sessionId);
       if (p) applyAvatar(p, msg);
@@ -131,6 +145,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     this.clock.setInterval(() => {
       for (const c of this.clients) void this.sendLeaderboard(c);
     }, LEADERBOARD_EVERY_MS);
+    this.pads.tick();
+    this.clock.setInterval(() => this.pads.tick(), PAD_TICK_MS);
   }
 
   // `leaderboard` { boards: { wins|escapes: [{ name, value }] }, ranks: { stat: n | null } }.
@@ -160,6 +176,8 @@ export class WorldRoom extends Room<{ state: WorldState }> {
   // this room evicted. Anything else (WiFi blip, backgrounded tab) gets RECONNECT_SECONDS to
   // reconnect with the same session.
   async onLeave(client: Client, code?: number) {
+    // Nobody waits on a pad for a player who dropped: their place in the team frees up at once.
+    this.pads.leave(client.sessionId);
     if (code !== CloseCode.CONSENTED && code !== CLOSE_REPLACED) {
       try {
         await this.allowReconnection(client, RECONNECT_SECONDS);
@@ -186,6 +204,7 @@ export class WorldRoom extends Room<{ state: WorldState }> {
 
   // Drops a session's per-connection bookkeeping.
   private forgetSession(sessionId: string) {
+    this.pads.leave(sessionId);
     this.release(sessionId);
     this.state.players.delete(sessionId);
     this.claims.delete(sessionId);

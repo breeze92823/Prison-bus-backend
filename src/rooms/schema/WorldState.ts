@@ -18,14 +18,41 @@ export const PlayerState = schema(
     avatar: t.string().default(""), // Bloxity look JSON { equipped, proportions, outfitKey }, "" = default
     emote: t.string().default(""), // Boxity emote being played, "" = none
     emoteSeq: t.uint16().default(0), // counts picks, so the same emote can restart
+    // Team pads (pads.ts): the pad this player is in the team of (-1 = none), and the team they
+    // left with ("" = none; set when the bus departs, cleared back in the lobby).
+    pad: t.int8().default(-1),
+    team: t.string().default(""),
   },
   "PlayerState",
 );
 export type PlayerState = SchemaType<typeof PlayerState>;
 
+// One bus pad in the lobby (pads.ts). phase:
+//   "open"      nobody on it ("OPEN / Step on to create a lobby")
+//   "setup"     the host has the Create Lobby panel open; nobody else may join yet
+//   "count"     the team is open to join until departAt ("Starting in n")
+//   "departed"  the bus has left; a new one arrives at departAt
+export const PadState = schema(
+  {
+    phase: t.string().default("open"),
+    host: t.string().default(""), // sessionId
+    hostName: t.string().default(""),
+    max: t.uint8().default(4), // team size the host picked
+    count: t.uint8().default(0), // players in the team
+    mode: t.string().default("normal"), // client LOBBY_SETUP.modes id
+    friendsOnly: t.boolean().default(false),
+    departAt: t.float64().default(0), // server epoch ms (count: the bus leaves; departed: a new one is back)
+    cancelAt: t.float64().default(0), // server epoch ms the setup gives up
+  },
+  "PadState",
+);
+export type PadState = SchemaType<typeof PadState>;
+
 export const WorldState = schema(
   {
     players: t.map(PlayerState), // keyed by sessionId
+    pads: t.array(PadState), // PAD_COUNT bus pads
+    serverTime: t.float64().default(0), // server epoch ms, every pad tick (the client's clock offset)
   },
   "WorldState",
 );
